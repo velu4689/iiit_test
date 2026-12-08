@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent HQ demo</title>
+<meta name="claude:search" content="An interactive demo of an agent operations dashboard: an animated isometric office where each AI agent is a small blob at a desk, typing when busy, flagged when it needs a person, and wandering a lounge when idle. Below the office are agent metrics such as task success, cost per successful task, trajectory length and a step-by-step latency waterfall, plus how to wire the view to real agent events. It resembles a mission control or pixel-office status board.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: friendly mission control, precise numbers underneath
+   IDEA: a night office floor plan doubling as an ops board
+   PICTURE: live isometric office with blob agents at desks and in a lounge
+   COLOUR and TYPE: deep plum night, warm wood, mint working, coral needs-you; Sora + Inter
+   LAYOUT: office first, status counts on its frame, then queues, metrics, wiring */
+:root{color-scheme:light dark;--bg:light-dark(#f5f2ed,#121118);--ink:light-dark(#1d1b24,#edecf3);--panel:light-dark(#ffffff,#1b1a23);--line:light-dark(#e3ded5,#2c2a37);--muted:light-dark(#67636f,#9d9aab);--work:#26b986;--need:#ff5a4a;--idle:#8b8fa3;--night:#191624}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Sora,Inter,sans-serif;line-height:1.08;text-wrap:balance;margin:0}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
+button{font:inherit;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button:focus-visible,textarea:focus-visible{outline:3px solid var(--work);outline-offset:2px}
+.note{font-size:13px;color:var(--muted)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.hero{background:var(--night);color:#edecf3}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;margin-bottom:16px}
+.top h1{font-size:clamp(28px,4vw,44px);margin-right:auto}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:#25212f;font-size:14px;white-space:nowrap}
+.chip b{font-family:Sora;font-size:17px}.dot{width:9px;height:9px;border-radius:50%}
+.office{position:relative;width:100%;aspect-ratio:16/10;max-height:640px;border-radius:18px;overflow:hidden;background:#15131d;border:1px solid #2d2939}
+.office canvas{position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+.ctrl{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px}
+.ctrl button{background:#25212f;border-color:#3a3548;color:#edecf3}
+.ctrl button[aria-pressed=true]{background:#2f5b4c;border-color:var(--work)}
+#detail{flex:1 1 260px;font-size:15px;color:#c9c6d6}
+.hero .note{color:#a7a3b6}
+@media(max-width:600px){.office{aspect-ratio:4/3}}
+</style>
+<section class="band hero">
+ <div class="wrap">
+  <div class="top">
+   <h1>Agent HQ</h1>
+   <div class="chips" id="chips"></div>
+  </div>
+  <div class="office"><canvas id="cv" aria-label="Animated office: busy agents type at desks, agents that need you show a red badge, idle agents wander the lounge"></canvas></div>
+  <div class="ctrl">
+   <button id="live" aria-pressed="true">Live demo on</button>
+   <button id="priv" aria-pressed="false">Blur task text</button>
+   <div id="detail">Click an agent to see what it's doing.</div>
+  </div>
+  <p class="note">Sample agents and events, simulated in your browser. Paste your own agent list at the bottom of the page.</p>
+ </div>
+</section>
+
+<style>
+.queues{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:20px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px}
+.card h2{font-size:20px;margin-bottom:12px}
+.list{list-style:none;margin:0;padding:0}
+.list li{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:baseline;padding:10px 0;border-top:1px solid var(--line)}
+.list li:first-child{border-top:0}
+.list .who{font-weight:600}.list time{font-size:13px;color:var(--muted);white-space:nowrap}
+.task{transition:filter .2s}body.priv .task{filter:blur(5px)}
+.empty{color:var(--muted);padding:10px 0}
+</style>
+<section class="band">
+ <div class="wrap queues">
+  <div class="card"><h2>Needs your answer</h2><ul class="list" id="needs"></ul></div>
+  <div class="card"><h2>Done lately</h2><ul class="list" id="done"></ul></div>
+ </div>
+</section>
+
+<style>
+.mt h2{font-size:clamp(26px,3.4vw,38px);margin-bottom:8px}
+.lede{max-width:68ch;color:var(--muted);margin:0 0 24px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:14px;margin-bottom:28px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.kpi .l{font-size:14px;color:var(--muted)}.kpi .v{font-family:Sora;font-size:clamp(26px,3vw,34px);font-weight:700;white-space:nowrap}
+.kpi .t{font-size:13px}.ok{color:var(--work)}.bad{color:var(--need)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:20px}
+.wf .row{display:grid;grid-template-columns:minmax(0,11em) 1fr 3.4em;gap:10px;align-items:center;font-size:14px;padding:5px 0}
+.wf .lane{position:relative;height:18px;background:light-dark(#f1ede6,#24222e);border-radius:5px}
+.wf .bar{position:absolute;top:0;bottom:0;border-radius:5px;background:#7c8cff}
+.wf .bar.g{background:var(--need)}.wf .s{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.hist{display:flex;align-items:flex-end;gap:4px;height:170px;border-bottom:1px solid var(--line);position:relative}
+.hist div{flex:1;background:#7c8cff;border-radius:4px 4px 0 0;position:relative}
+.hist div.tail{background:var(--need)}
+.axis{display:flex;gap:4px;font-size:12px;color:var(--muted)}.axis span{flex:1;text-align:center}
+@media(max-width:520px){.wf .row{grid-template-columns:minmax(0,7.5em) 1fr 3em;font-size:13px}}
+</style>
+<section class="band mt">
+ <div class="wrap">
+  <h2>Uptime is green, but is the agent any good?</h2>
+  <p class="lede">The office shows who's busy. These numbers show whether the work is right, what it costs and where the time goes, following the five core indicators in Ashutosh's "Beyond Uptime".</p>
+  <div class="kpis" id="kpis"></div>
+  <div class="two">
+   <div class="card wf">
+    <h3 style="font-size:18px;margin-bottom:4px">Where one slow answer spends 15 seconds</h3>
+    <p class="note" style="margin:0 0 10px">One traced request. The user sees a progress line at 1.2 s; the full answer lands at 15.1 s. Red is Genie.</p>
+    <div id="wf"></div>
+   </div>
+   <div class="card">
+    <h3 style="font-size:18px;margin-bottom:4px">Steps per session: the tail is where money burns</h3>
+    <p class="note" style="margin:0 0 14px">Average 3.4 tool calls, but 5% of sessions take 9 or more. Red bars are the p95 tail.</p>
+    <div class="hist" id="hist"></div>
+    <div class="axis" id="axis"></div>
+   </div>
+  </div>
+  <p class="note">All metric values are sample numbers for illustration.</p>
+ </div>
+</section>
+
+<style>
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px;margin:18px 0 24px}
+.step{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
+.step h3{font-size:17px;margin-bottom:6px}.step p{margin:0;font-size:15px;color:var(--muted)}
+pre{background:#191624;color:#e6e4ef;border-radius:12px;padding:16px;font-size:13.5px;line-height:1.5}
+.cbar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
+textarea{width:100%;min-height:140px;font:14px/1.5 ui-monospace,monospace;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+details{margin-top:22px}summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+</style>
+<section class="band" style="border-top:1px solid var(--line)">
+ <div class="wrap">
+  <h2 style="font-size:clamp(24px,3vw,34px)">How to wire this to your orchestrator</h2>
+  <div class="flow">
+   <div class="step"><h3>1. Agents emit events</h3><p>Each agent and tool call writes an OpenTelemetry span plus a small status event whenever its state changes: started, waiting on a person, finished, failed.</p></div>
+   <div class="step"><h3>2. One stream carries them</h3><p>A collector forwards status events over Server-Sent Events or a WebSocket (Redis pub/sub works well behind it). Spans go to Arize, Langfuse or Datadog for the metrics.</p></div>
+   <div class="step"><h3>3. The page keeps state</h3><p>The UI holds a map of agents by id. Each event updates one agent; the office canvas and the queues redraw from that map every frame.</p></div>
+  </div>
+  <div class="cbar"><h3 style="font-size:17px">Status event this page expects</h3><button id="copy">Copy</button></div>
+<pre id="schema">{
+  "agent_id": "genie",
+  "name": "Genie SQL",
+  "state": "working",          // working | needs | idle
+  "task": "Polling genie_poll_response",
+  "trace_id": "4bf92f3577b34da6",
+  "ts": "2026-12-07T21:04:11Z"
+}</pre>
+  <p class="note">This demo draws the office on a plain 2D canvas, about 200 lines. For sprite art and smoother animation, PixiJS or Phaser are the usual next step; Three.js if you want real 3D.</p>
+  <details>
+   <summary>Load your own agents</summary>
+   <p class="note">Paste a JSON array of up to 10 agents, each with name, state (working, needs or idle) and task. Role is optional.</p>
+   <textarea id="paste">[{"name":"Planner","state":"working","task":"Breaking down the request"},{"name":"Genie","state":"needs","task":"Which fiscal year?"},{"name":"Reporter","state":"idle","task":""}]</textarea>
+   <p><button id="load">Load agents</button> <span class="note" id="msg"></span></p>
+  </details>
+ </div>
+</section>
+
+<script>
+{
+const COLORS=['#7c8cff','#4fc3f7','#ffb74d','#81c784','#ba68c8','#f06292','#4db6ac','#aed581','#e57373','#90a4ae'];
+const DESKS=[[4.6,1.4],[6.6,1.4],[8.6,1.4],[4.6,3.7],[6.6,3.7],[8.6,3.7],[4.6,6],[6.6,6],[8.6,6],[6.6,8.2]];
+const TASKS=['Running genie_ask on churn','Summarizing 40 tickets','Writing SQL for Q4 revenue','Checking eval failures','Fetching pricing docs','Drafting the weekly update','Reconciling November invoices','Tracing a slow request'];
+let agents=[
+ ['Orchestrator','Routes every request','working','Planning a revenue question'],
+ ['Genie SQL','Databricks Genie over MCP','working','Polling genie_poll_response'],
+ ['Billing','Invoices and refunds','needs','Approve a $180 refund?'],
+ ['Support','Customer replies','working','Drafting reply to ticket 4812'],
+ ['Research','Web and docs','idle',''],
+ ['Writer','Reports and summaries','idle',''],
+ ['Checker','Evals and review','working','Grading 20 eval cases'],
+ ['Scheduler','Scheduled jobs','idle',''],
+ ['Ingest','Data loads','needs','Warehouse token expired'],
+ ['Router','Intent classification','idle','']
+];
+let done=[['Checker','Eval run: 18 of 20 passed','9:02 PM'],['Writer','Weekly update drafted','8:47 PM'],['Genie SQL','Answered: top 10 churned accounts','8:31 PM'],['Support','Replied to ticket 4790','8:12 PM']];
+let doneCount=42,live=true,priv=false,sel=-1;
+const W=11,D=10,H=2.3;
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const lounge=()=>[rnd(0.8,3.4),rnd(5.2,9.2)];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function build(list){
+ agents=list.slice(0,DESKS.length).map((a,i)=>{
+  const st=['working','needs','idle'].includes(a[2])?a[2]:'idle';
+  const o={name:a[0],role:a[1]||'',state:st,task:a[3]||'',color:COLORS[i%10],desk:DESKS[i],ph:rnd(0,6),wait:0};
+  const p=st==='idle'?lounge():seat(o);o.x=p[0];o.y=p[1];o.tx=o.x;o.ty=o.y;return o;});
+ sel=-1;
+}
+function seat(a){return[a.desk[0]+0.65,a.desk[1]+1.05]}
+build(agents);
+
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+let T=40,ox=0,oy=0,cw=0,ch=0;
+const P=(x,y,z=0)=>[ox+(x-y)*T/2,oy+(x+y)*T/4-z*T/2];
+function size(){
+ const r=cv.getBoundingClientRect(),d=window.devicePixelRatio||1;
+ cw=r.width;ch=r.height;cv.width=cw*d;cv.height=ch*d;ctx.setTransform(d,0,0,d,0,0);
+ T=Math.min(cw*0.94*2/(W+D),ch*0.92/((W+D)/4+H/2));
+ ox=(cw-(W+D)*T/2)/2+D*T/2;oy=(ch-((W+D)*T/4+H*T/2))/2+H*T/2;
+}
+const ro=new ResizeObserver(size);ro.observe(cv);
+function poly(pts,fill){ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();ctx.fillStyle=fill;ctx.fill()}
+function box(x,y,w,d,h,top,left,right,z=0){
+ poly([P(x+w,y,z),P(x+w,y+d,z),P(x+w,y+d,z+h),P(x+w,y,z+h)],right);
+ poly([P(x,y+d,z),P(x+w,y+d,z),P(x+w,y+d,z+h),P(x,y+d,z+h)],left);
+ poly([P(x,y,z+h),P(x+w,y,z+h),P(x+w,y+d,z+h),P(x,y+d,z+h)],top);
+}
+function room(){
+ poly([P(0,0,0),P(W,0,0),P(W,0,H),P(0,0,H)],'#3b3552');
+ poly([P(0,0,0),P(0,D,0),P(0,D,H),P(0,0,H)],'#302b44');
+ for(const x of [1.5,4.5,7.5])poly([P(x,0,0.9),P(x+2,0,0.9),P(x+2,0,1.9),P(x,0,1.9)],'#7fb3d9');
+ poly([P(0,1.2,0.8),P(0,3.2,0.8),P(0,3.2,1.7),P(0,1.2,1.7)],'#22202c');
+ const sticky=['#ffd166','#4fc3f7','#ff8fa3','#81c784'];
+ sticky.forEach((c,i)=>{const y=1.5+i*0.42;poly([P(0,y,1.05),P(0,y+0.3,1.05),P(0,y+0.3,1.35),P(0,y,1.35)],c)});
+ for(let i=0;i<W;i++)for(let j=0;j<D;j++)poly([P(i,j),P(i+1,j),P(i+1,j+1),P(i,j+1)],(i+j)%2?'#a96d3e':'#b47647');
+ ctx.save();ctx.beginPath();const c=P(2.1,7.2);ctx.ellipse(c[0],c[1],T*1.5,T*0.75,0,0,Math.PI*2);ctx.fillStyle='#c2415a';ctx.fill();ctx.restore();
+}
+function blob(a,t){
+ const [sx,sy]=P(a.x,a.y),r=T*0.17;
+ const moving=Math.hypot(a.tx-a.x,a.ty-a.y)>0.05;
+ const bob=a.state==='working'?Math.sin(t*12+a.ph)*1.4:moving?-Math.abs(Math.sin(t*9+a.ph))*3:Math.sin(t*2+a.ph)*1;
+ ctx.beginPath();ctx.ellipse(sx,sy,r*0.9,r*0.38,0,0,Math.PI*2);ctx.fillStyle='rgba(0,0,0,.28)';ctx.fill();
+ const cy=sy-r*0.95+bob;
+ ctx.beginPath();ctx.ellipse(sx,cy,r*0.85,r,0,0,Math.PI*2);ctx.fillStyle=a.color;ctx.fill();
+ ctx.beginPath();ctx.ellipse(sx-r*0.3,cy-r*0.45,r*0.25,r*0.16,-0.5,0,Math.PI*2);ctx.fillStyle='rgba(255,255,255,.45)';ctx.fill();
+ ctx.fillStyle='#1d1b24';for(const e of [-1,1]){ctx.beginPath();ctx.arc(sx+e*r*0.28,cy-r*0.05,r*0.11,0,Math.PI*2);ctx.fill()}
+ if(agents.indexOf(a)===sel){ctx.beginPath();ctx.ellipse(sx,sy,r*1.3,r*0.55,0,0,Math.PI*2);ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke()}
+ a.sx=sx;a.sy=cy;
+ const fs=Math.max(10,Math.min(13,T*0.2));ctx.font=`600 ${fs}px Inter,sans-serif`;
+ let txt=a.state==='idle'?a.name:a.name+' · '+(priv?'•••••••':a.task);
+ if(txt.length>30)txt=txt.slice(0,29)+'…';
+ const w=ctx.measureText(txt).width+14,bx=sx-w/2,by=cy-r-fs-14;
+ ctx.globalAlpha=a.state==='idle'?0.7:1;
+ ctx.beginPath();ctx.roundRect(bx,by,w,fs+9,6);ctx.fillStyle=a.state==='needs'?'#ff5a4a':'rgba(20,18,28,.86)';ctx.fill();
+ ctx.fillStyle='#fff';ctx.textBaseline='middle';ctx.fillText(txt,bx+7,by+(fs+9)/2);ctx.globalAlpha=1;
+}
+function scene(t){
+ const items=[];
+ DESKS.forEach((d,i)=>items.push({k:d[0]+d[1]+0.9,f:()=>{
+  const occ=agents.find(a=>a.desk===d&&a.state!=='idle');
+  box(d[0],d[1],1.3,0.6,0.42,'#ece6db','#c8c0b2','#b3ab9d');
+  box(d[0]+0.42,d[1]+0.05,0.46,0.08,0.36,'#2b2e3b','#2b2e3b','#1f212b',0.42);
+  if(occ)poly([P(d[0]+0.46,d[1]+0.13,0.46),P(d[0]+0.84,d[1]+0.13,0.46),P(d[0]+0.84,d[1]+0.13,0.74),P(d[0]+0.46,d[1]+0.13,0.74)],occ.state==='needs'?'#ff8a7d':'#7ee0bd');
+ }}));
+ items.push({k:0.5+7.6,f:()=>{box(0.3,6.1,0.7,2.3,0.32,'#2fa48f','#258476','#1d6b60');box(0.3,6.1,0.25,2.3,0.75,'#2fa48f','#258476','#1d6b60')}});
+ items.push({k:10.3+0.6,f:()=>box(10.1,0.3,0.6,0.5,1.7,'#2a2833','#1f1d27','#16151c')});
+ for(const [x,y] of [[0.3,0.3],[3.4,0.3],[10.2,9.2],[0.4,9.3],[3.8,4.6]])items.push({k:x+y+0.4,f:()=>{box(x,y,0.35,0.35,0.3,'#8d5a3b','#6f4630','#5b3a28');const c=P(x+0.17,y+0.17,0.95);ctx.beginPath();ctx.ellipse(c[0],c[1],T*0.24,T*0.3,0,0,Math.PI*2);ctx.fillStyle='#3f9a5a';ctx.fill()}});
+ agents.forEach(a=>items.push({k:a.x+a.y,f:()=>blob(a,t)}));
+ items.sort((a,b)=>a.k-b.k).forEach(i=>i.f());
+}
+let last=0;
+function frame(ms){
+ const t=ms/1000,dt=Math.min(0.05,t-(last||t));last=t;
+ for(const a of agents){
+  if(a.state!=='idle'){[a.tx,a.ty]=seat(a)}
+  else if(Math.hypot(a.tx-a.x,a.ty-a.y)<0.05){a.wait-=dt;if(a.wait<=0){[a.tx,a.ty]=lounge();a.wait=rnd(1.5,4)}}
+  const dx=a.tx-a.x,dy=a.ty-a.y,dist=Math.hypot(dx,dy),sp=1.8*dt;
+  if(dist>sp){a.x+=dx/dist*sp;a.y+=dy/dist*sp}else{a.x=a.tx;a.y=a.ty}
+ }
+ ctx.clearRect(0,0,cw,ch);room();scene(t);
+ requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+function now(){return new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}
+function panels(){
+ const c={working:0,needs:0,idle:0};agents.forEach(a=>c[a.state]++);
+ document.getElementById('chips').innerHTML=[['var(--work)',c.working,'working'],['var(--need)',c.needs,'need you'],['var(--idle)',c.idle,'idle'],['#c9a26b',DESKS.length-c.working-c.needs,'free desks'],['#7c8cff',doneCount,'done today']].map(([col,n,l])=>`<span class="chip"><span class="dot" style="background:${col}"></span><b>${n}</b>${l}</span>`).join('');
+ const nd=agents.filter(a=>a.state==='needs');
+ document.getElementById('needs').innerHTML=nd.length?nd.map(a=>`<li><span class="dot" style="background:var(--need)"></span><span><span class="who">${esc(a.name)}</span> · <span class="task">${esc(a.task)}</span></span><time>waiting</time></li>`).join(''):'<li class="empty">Nobody is waiting on you.</li>';
+ document.getElementById('done').innerHTML=done.slice(0,6).map(d=>`<li><span class="dot" style="background:var(--work)"></span><span><span class="who">${esc(d[0])}</span> · <span class="task">${esc(d[1])}</span></span><time>${esc(d[2])}</time></li>`).join('');
+ showSel();
+}
+function showSel(){
+ const el=document.getElementById('detail');
+ if(sel<0||!agents[sel]){el.textContent='Click an agent to see what it’s doing.';return}
+ const a=agents[sel],lbl={working:'working',needs:'needs you',idle:'idle'}[a.state];
+ el.innerHTML=`<b>${esc(a.name)}</b>${a.role?' · '+esc(a.role):''} · ${lbl}${a.task&&a.state!=='idle'?' · <span class="task">'+esc(a.task)+'</span>':''}`;
+}
+function tick(){
+ if(!live)return;
+ const a=agents[Math.floor(Math.random()*agents.length)];
+ if(a.state==='idle'){a.state='working';a.task=TASKS[Math.floor(Math.random()*TASKS.length)]}
+ else if(a.state==='working'){if(Math.random()<0.8){done.unshift([a.name,a.task.replace(/^Running |^Writing |^Drafting /,'Finished: '),now()]);doneCount++;a.state='idle';a.task=''}else{a.state='needs';a.task='Which date range should I use?'}}
+ else{a.state='working';a.task='Continuing after your answer'}
+ panels();
+}
+setInterval(tick,3200);
+panels();
+
+cv.addEventListener('click',e=>{
+ const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+ let best=-1,bd=T*0.4;
+ agents.forEach((a,i)=>{const d=Math.hypot(a.sx-x,a.sy-y);if(d<bd){bd=d;best=i}});
+ sel=best;showSel();
+});
+const lb=document.getElementById('live');
+lb.addEventListener('click',()=>{live=!live;lb.setAttribute('aria-pressed',live);lb.textContent=live?'Live demo on':'Live demo paused'});
+const pb=document.getElementById('priv');
+pb.addEventListener('click',()=>{priv=!priv;pb.setAttribute('aria-pressed',priv);document.body.classList.toggle('priv',priv)});
+document.getElementById('copy').addEventListener('click',e=>{navigator.clipboard.writeText(document.getElementById('schema').textContent).then(()=>{e.target.textContent='Copied'},()=>{e.target.textContent='Select and copy'})});
+document.getElementById('load').addEventListener('click',()=>{
+ const m=document.getElementById('msg');
+ try{const arr=JSON.parse(document.getElementById('paste').value);if(!Array.isArray(arr)||!arr.length)throw 0;
+  build(arr.map(o=>[String(o.name||'Agent'),String(o.role||''),String(o.state||'idle'),String(o.task||'')]));
+  live=false;lb.setAttribute('aria-pressed','false');lb.textContent='Live demo paused';panels();m.textContent=`Loaded ${agents.length} agents. Demo paused so your states stay put.`}
+ catch(_){m.textContent='That isn’t a JSON array of agents. Check the brackets and quotes.'}
+});
+
+const K=[['In-scope task success','64%','Target 70% · up 5 pts','ok'],['Cost per successful task','$0.21','Not per attempt · down $0.03','ok'],['p95 steps per session','9','Average 3.4 · target 6','bad'],['Tool error rate','4.8%','Bad params, schema errors','bad'],['Time to first progress','1.2 s','Full answer 15.1 s','ok'],['Repeated-prompt rate','9%','Users rephrasing = friction','bad'],['Sev-1 breaches','0','Unapproved refunds, data leaks','ok']];
+document.getElementById('kpis').innerHTML=K.map(k=>`<div class="kpi"><div class="l">${k[0]}</div><div class="v">${k[1]}</div><div class="t ${k[3]}">${k[2]}</div></div>`).join('');
+const WF=[['Orchestrator plans',0,1.4],['Router picks Genie',1.4,0.6],['MCP connect + tools',2.0,0.9],['genie_ask',2.9,2.1,1],['Genie writes SQL',5.0,3.6,1],['Warehouse runs query',8.6,4.1,1],['4 polls',5.0,7.7,1],['Compose answer',12.7,2.4]],TOT=15.1;
+document.getElementById('wf').innerHTML=WF.map(w=>`<div class="row"><span>${w[0]}</span><span class="lane"><span class="bar${w[3]?' g':''}" style="left:${w[1]/TOT*100}%;width:${w[2]/TOT*100}%"></span></span><span class="s">${w[2].toFixed(1)} s</span></div>`).join('');
+const HG=[12,30,41,33,22,14,9,6,4,3,2,2,1,1],mx=Math.max(...HG);
+document.getElementById('hist').innerHTML=HG.map((v,i)=>`<div class="${i>=8?'tail':''}" style="height:${v/mx*100}%" title="${i+1} steps: ${v} sessions"></div>`).join('');
+document.getElementById('axis').innerHTML=HG.map((v,i)=>`<span>${(i%2===0||window.innerWidth>520)?i+1:''}</span>`).join('');
+}
+</script>
+</body>
+</html>
